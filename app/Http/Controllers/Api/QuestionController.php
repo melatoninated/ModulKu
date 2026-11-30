@@ -3,8 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Quiz;
 use App\Models\Question;
+use App\Models\Quiz;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -19,16 +20,32 @@ class QuestionController extends Controller
     }
 
     /**
-     * Menambahkan pertanyaan baru.
+     * Memvalidasi kesesuaian jumlah pilihan jawaban berdasarkan tipe pertanyaan.
+     *
+     * @param  array<int, array{option_text: string, is_correct: bool}>  $options
      */
-    public function store(Request $request, Quiz $quiz)
+    private function validateOptionsForType(string $questionType, array $options): ?string
     {
-        if ($request->user()->role !== 'admin') {
-            return response()->json([
-                'message' => 'Anda tidak memiliki akses.',
-            ], 403);
+        if ($questionType === 'true_false' && count($options) !== 2) {
+            return 'Pertanyaan tipe benar/salah harus memiliki tepat 2 pilihan jawaban.';
         }
 
+        $correctCount = collect($options)
+            ->where('is_correct', true)
+            ->count();
+
+        if ($correctCount !== 1) {
+            return 'Setiap pertanyaan harus memiliki tepat satu jawaban benar.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Menambahkan pertanyaan baru (khusus admin).
+     */
+    public function store(Request $request, Quiz $quiz): JsonResponse
+    {
         if ($this->hasAttempts($quiz)) {
             return response()->json([
                 'message' => 'Pertanyaan tidak dapat ditambahkan karena kuis sudah memiliki riwayat pengerjaan.',
@@ -37,40 +54,28 @@ class QuestionController extends Controller
 
         $validated = $request->validate([
             'question_text' => ['required', 'string'],
-            'question_type' => [
-                'required',
-                'in:multiple_choice,true_false',
-            ],
+            'question_type' => ['required', 'in:multiple_choice,true_false'],
             'points' => ['nullable', 'integer', 'min:1'],
             'order' => ['nullable', 'integer', 'min:1'],
             'options' => ['required', 'array', 'min:2'],
-            'options.*.option_text' => [
-                'required',
-                'string',
-                'max:255',
-            ],
-            'options.*.is_correct' => [
-                'required',
-                'boolean',
-            ],
+            'options.*.option_text' => ['required', 'string', 'max:255'],
+            'options.*.is_correct' => ['required', 'boolean'],
         ]);
 
-        $correctCount = collect($validated['options'])
-            ->where('is_correct', true)
-            ->count();
+        $optionError = $this->validateOptionsForType($validated['question_type'], $validated['options']);
 
-        if ($correctCount !== 1) {
-            return response()->json([
-                'message' => 'Setiap pertanyaan harus memiliki tepat satu jawaban benar.',
-            ], 422);
+        if ($optionError !== null) {
+            return response()->json(['message' => $optionError], 422);
         }
 
-        $question = DB::transaction(function () use ($validated, $quiz) {
+        $question = DB::transaction(function () use ($validated, $quiz): Question {
+            $nextOrder = $validated['order'] ?? (($quiz->questions()->max('order') ?? 0) + 1);
+
             $question = $quiz->questions()->create([
                 'question_text' => $validated['question_text'],
                 'question_type' => $validated['question_type'],
                 'points' => $validated['points'] ?? 1,
-                'order' => $validated['order'] ?? 1,
+                'order' => $nextOrder,
             ]);
 
             foreach ($validated['options'] as $index => $option) {
@@ -91,16 +96,10 @@ class QuestionController extends Controller
     }
 
     /**
-     * Mengubah pertanyaan.
+     * Mengubah pertanyaan (khusus admin).
      */
-    public function update(Request $request, Question $question)
+    public function update(Request $request, Question $question): JsonResponse
     {
-        if ($request->user()->role !== 'admin') {
-            return response()->json([
-                'message' => 'Anda tidak memiliki akses.',
-            ], 403);
-        }
-
         if ($this->hasAttempts($question->quiz)) {
             return response()->json([
                 'message' => 'Pertanyaan tidak dapat diubah karena kuis sudah memiliki riwayat pengerjaan.',
@@ -108,58 +107,31 @@ class QuestionController extends Controller
         }
 
         $validated = $request->validate([
-            'question_text' => [
-                'sometimes',
-                'required',
-                'string',
-            ],
-            'question_type' => [
-                'sometimes',
-                'required',
-                'in:multiple_choice,true_false',
-            ],
-            'points' => [
-                'sometimes',
-                'integer',
-                'min:1',
-            ],
-            'order' => [
-                'sometimes',
-                'integer',
-                'min:1',
-            ],
-            'options' => [
-                'sometimes',
-                'required',
-                'array',
-                'min:2',
-            ],
-            'options.*.option_text' => [
-                'required',
-                'string',
-                'max:255',
-            ],
-            'options.*.is_correct' => [
-                'required',
-                'boolean',
-            ],
+            'question_text' => ['sometimes', 'required', 'string'],
+            'question_type' => ['sometimes', 'required', 'in:multiple_choice,true_false'],
+            'points' => ['sometimes', 'integer', 'min:1'],
+            'order' => ['sometimes', 'integer', 'min:1'],
+            'options' => ['sometimes', 'required', 'array', 'min:2'],
+            'options.*.option_text' => ['required', 'string', 'max:255'],
+            'options.*.is_correct' => ['required', 'boolean'],
         ]);
 
-        if (isset($validated['options'])) {
-            $correctCount = collect($validated['options'])
-                ->where('is_correct', true)
-                ->count();
+        $targetType = $validated['question_type'] ?? $question->question_type;
 
-            if ($correctCount !== 1) {
-                return response()->json([
-                    'message' => 'Setiap pertanyaan harus memiliki tepat satu jawaban benar.',
-                ], 422);
+        if (isset($validated['options'])) {
+            $optionError = $this->validateOptionsForType($targetType, $validated['options']);
+
+            if ($optionError !== null) {
+                return response()->json(['message' => $optionError], 422);
             }
+        } elseif ($targetType === 'true_false' && $question->options()->count() !== 2) {
+            return response()->json([
+                'message' => 'Pertanyaan tipe benar/salah harus memiliki tepat 2 pilihan jawaban.',
+            ], 422);
         }
 
-        DB::transaction(function () use ($validated, $question) {
+        DB::transaction(function () use ($validated, $question): void {
             $options = $validated['options'] ?? null;
-
             unset($validated['options']);
 
             $question->update($validated);
@@ -184,16 +156,10 @@ class QuestionController extends Controller
     }
 
     /**
-     * Menghapus pertanyaan.
+     * Menghapus pertanyaan (khusus admin).
      */
-    public function destroy(Request $request, Question $question)
+    public function destroy(Question $question): JsonResponse
     {
-        if ($request->user()->role !== 'admin') {
-            return response()->json([
-                'message' => 'Anda tidak memiliki akses.',
-            ], 403);
-        }
-
         if ($this->hasAttempts($question->quiz)) {
             return response()->json([
                 'message' => 'Pertanyaan tidak dapat dihapus karena kuis sudah memiliki riwayat pengerjaan.',

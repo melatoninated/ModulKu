@@ -4,41 +4,57 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Subject;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class SubjectController extends Controller
 {
     /**
-     * Menampilkan seluruh mata pelajaran.
+     * Menampilkan daftar mata pelajaran dengan dukungan pencarian dan pagination.
      */
-    public function index()
+    public function index(Request $request): JsonResponse
     {
-        $subjects = Subject::latest()->get();
+        $query = Subject::query()
+            ->withCount(['materials', 'quizzes'])
+            ->latest();
+
+        if ($request->filled('search')) {
+            $search = $request->string('search')->trim()->toString();
+            $query->where('name', 'like', "%{$search}%");
+        }
+
+        if ($request->boolean('all')) {
+            $subjects = $query->get();
+
+            return response()->json([
+                'message' => 'Daftar mata pelajaran berhasil diambil.',
+                'data' => $subjects,
+            ]);
+        }
+
+        $perPage = min(max((int) $request->integer('per_page', 15), 1), 100);
+        $subjects = $query->paginate($perPage);
 
         return response()->json([
             'message' => 'Daftar mata pelajaran berhasil diambil.',
-            'data' => $subjects,
+            'data' => $subjects->items(),
+            'meta' => [
+                'current_page' => $subjects->currentPage(),
+                'last_page' => $subjects->lastPage(),
+                'per_page' => $subjects->perPage(),
+                'total' => $subjects->total(),
+            ],
         ]);
     }
 
     /**
      * Menambahkan mata pelajaran (khusus admin).
      */
-    public function store(Request $request)
+    public function store(Request $request): JsonResponse
     {
-        if ($request->user()->role !== 'admin') {
-            return response()->json([
-                'message' => 'Anda tidak memiliki akses.',
-            ], 403);
-        }
-
         $validated = $request->validate([
-            'name' => [
-                'required',
-                'string',
-                'max:100',
-                'unique:subjects,name',
-            ],
+            'name' => ['required', 'string', 'max:100', 'unique:subjects,name'],
         ]);
 
         $subject = Subject::create($validated);
@@ -52,8 +68,10 @@ class SubjectController extends Controller
     /**
      * Menampilkan detail mata pelajaran.
      */
-    public function show(Subject $subject)
+    public function show(Subject $subject): JsonResponse
     {
+        $subject->loadCount(['materials', 'quizzes']);
+
         return response()->json([
             'message' => 'Detail mata pelajaran berhasil diambil.',
             'data' => $subject,
@@ -63,20 +81,14 @@ class SubjectController extends Controller
     /**
      * Mengubah mata pelajaran (khusus admin).
      */
-    public function update(Request $request, Subject $subject)
+    public function update(Request $request, Subject $subject): JsonResponse
     {
-        if ($request->user()->role !== 'admin') {
-            return response()->json([
-                'message' => 'Anda tidak memiliki akses.',
-            ], 403);
-        }
-
         $validated = $request->validate([
             'name' => [
                 'required',
                 'string',
                 'max:100',
-                'unique:subjects,name,' . $subject->id,
+                Rule::unique('subjects', 'name')->ignore($subject->id),
             ],
         ]);
 
@@ -91,18 +103,9 @@ class SubjectController extends Controller
     /**
      * Menghapus mata pelajaran (khusus admin).
      */
-    public function destroy(Request $request, Subject $subject)
+    public function destroy(Subject $subject): JsonResponse
     {
-        if ($request->user()->role !== 'admin') {
-            return response()->json([
-                'message' => 'Anda tidak memiliki akses.',
-            ], 403);
-        }
-
-        if (
-            $subject->materials()->exists() ||
-            $subject->quizzes()->exists()
-        ) {
+        if ($subject->materials()->exists() || $subject->quizzes()->exists()) {
             return response()->json([
                 'message' => 'Mata pelajaran tidak dapat dihapus karena masih digunakan oleh materi atau kuis.',
             ], 422);

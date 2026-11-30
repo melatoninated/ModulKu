@@ -4,44 +4,61 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Category;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class CategoryController extends Controller
 {
     /**
-     * Menampilkan seluruh kategori.
+     * Menampilkan daftar kategori dengan dukungan pencarian dan pagination.
      */
-    public function index()
+    public function index(Request $request): JsonResponse
     {
-        $categories = Category::latest()->get();
+        $query = Category::query()
+            ->withCount('materials')
+            ->latest();
+
+        if ($request->filled('search')) {
+            $search = $request->string('search')->trim()->toString();
+            $query->where(function ($q) use ($search): void {
+                $q->where('name', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%");
+            });
+        }
+
+        if ($request->boolean('all')) {
+            $categories = $query->get();
+
+            return response()->json([
+                'message' => 'Daftar kategori berhasil diambil.',
+                'data' => $categories,
+            ]);
+        }
+
+        $perPage = min(max((int) $request->integer('per_page', 15), 1), 100);
+        $categories = $query->paginate($perPage);
 
         return response()->json([
             'message' => 'Daftar kategori berhasil diambil.',
-            'data' => $categories,
+            'data' => $categories->items(),
+            'meta' => [
+                'current_page' => $categories->currentPage(),
+                'last_page' => $categories->lastPage(),
+                'per_page' => $categories->perPage(),
+                'total' => $categories->total(),
+            ],
         ]);
     }
 
     /**
      * Menambahkan kategori (khusus admin).
      */
-    public function store(Request $request)
+    public function store(Request $request): JsonResponse
     {
-        if ($request->user()->role !== 'admin') {
-            return response()->json([
-                'message' => 'Anda tidak memiliki akses.',
-            ], 403);
-        }
-
         $validated = $request->validate([
-            'name' => [
-                'required',
-                'string',
-                'max:100',
-            ],
-            'description' => [
-                'nullable',
-                'string',
-            ],
+            'name' => ['required', 'string', 'max:100', 'unique:categories,name'],
+            'description' => ['nullable', 'string'],
         ]);
 
         $category = Category::create($validated);
@@ -55,8 +72,10 @@ class CategoryController extends Controller
     /**
      * Menampilkan detail kategori.
      */
-    public function show(Category $category)
+    public function show(Category $category): JsonResponse
     {
+        $category->loadCount('materials');
+
         return response()->json([
             'message' => 'Detail kategori berhasil diambil.',
             'data' => $category,
@@ -66,24 +85,16 @@ class CategoryController extends Controller
     /**
      * Mengubah kategori (khusus admin).
      */
-    public function update(Request $request, Category $category)
+    public function update(Request $request, Category $category): JsonResponse
     {
-        if ($request->user()->role !== 'admin') {
-            return response()->json([
-                'message' => 'Anda tidak memiliki akses.',
-            ], 403);
-        }
-
         $validated = $request->validate([
             'name' => [
                 'required',
                 'string',
                 'max:100',
+                Rule::unique('categories', 'name')->ignore($category->id),
             ],
-            'description' => [
-                'nullable',
-                'string',
-            ],
+            'description' => ['nullable', 'string'],
         ]);
 
         $category->update($validated);
@@ -97,14 +108,8 @@ class CategoryController extends Controller
     /**
      * Menghapus kategori (khusus admin).
      */
-    public function destroy(Request $request, Category $category)
+    public function destroy(Category $category): JsonResponse
     {
-        if ($request->user()->role !== 'admin') {
-            return response()->json([
-                'message' => 'Anda tidak memiliki akses.',
-            ], 403);
-        }
-
         if ($category->materials()->exists()) {
             return response()->json([
                 'message' => 'Kategori tidak dapat dihapus karena masih digunakan oleh materi.',

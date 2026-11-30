@@ -4,7 +4,6 @@ namespace Database\Seeders;
 
 use App\Models\User;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\Hash;
 
 class AdminSeeder extends Seeder
 {
@@ -14,7 +13,7 @@ class AdminSeeder extends Seeder
             ['email' => 'admin@modulku.com'],
             [
                 'name' => 'Administrator ModulKu',
-                'password' => Hash::make('Admin12345!'),
+                'password' => 'Admin12345!',
                 'role' => 'admin',
             ]
         );

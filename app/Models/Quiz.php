@@ -17,6 +17,14 @@ class Quiz extends Model
         'passing_score',
     ];
 
+    protected function casts(): array
+    {
+        return [
+            'duration' => 'integer',
+            'passing_score' => 'integer',
+        ];
+    }
+
     public function subject(): BelongsTo
     {
         return $this->belongsTo(Subject::class);

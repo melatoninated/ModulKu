@@ -19,6 +19,10 @@ class QuizAttempt extends Model
         'status',
     ];
 
+    protected $appends = [
+        'is_passed',
+    ];
+
     protected function casts(): array
     {
         return [
@@ -26,6 +30,22 @@ class QuizAttempt extends Model
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Menentukan apakah percobaan kuis memenuhi nilai kelulusan.
+     */
+    public function getIsPassedAttribute(): ?bool
+    {
+        if ($this->status !== 'completed') {
+            return null;
+        }
+
+        if (! $this->relationLoaded('quiz') || ! $this->quiz) {
+            return null;
+        }
+
+        return (float) $this->score >= (float) $this->quiz->passing_score;
     }
 
     public function user(): BelongsTo
