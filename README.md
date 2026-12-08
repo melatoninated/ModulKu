@@ -379,7 +379,7 @@ DB_USERNAME=...
 DB_PASSWORD=...
 ```
 
-Opsional: `SANCTUM_TOKEN_EXPIRATION` untuk mengubah masa berlaku token (menit).
+`PUBLIC_DISK_ROOT` sudah diatur di [app.yaml](app.yaml) (lihat [Penyimpanan file unggahan](#penyimpanan-file-unggahan)). Opsional: `SANCTUM_TOKEN_EXPIRATION` untuk mengubah masa berlaku token (menit).
 
 ### Menjalankan migration atau seeder ke database produksi
 
@@ -395,7 +395,25 @@ php artisan db:seed --class=SampleDataSeeder --env=wasmer --force
 
 ### Penyimpanan file unggahan
 
-File unggahan disimpan di `storage/app/public`. Di Wasmer, setiap deploy membuat instance baru, sehingga **file yang diunggah sebelum deploy akan hilang** selama belum ada volume persisten. Setelah deploy, materi yang PDF/videonya hilang akan menghasilkan `404` dan perlu diunggah ulang. Solusi permanen: tambahkan volume persisten Wasmer untuk `storage/app/public` atau gunakan object storage (S3/R2).
+Secara default file unggahan (PDF, video, avatar) disimpan di `storage/app/public`. Di Wasmer, setiap deploy membuat instance baru, sehingga folder itu dikosongkan setiap kali `main` di-push.
+
+Agar file tidak hilang, file disimpan di **volume persisten Wasmer**. Pengaturannya ada di [app.yaml](app.yaml) di root repo, yang dibaca Wasmer setiap kali deploy dari GitHub:
+
+```yaml
+env:
+  PUBLIC_DISK_ROOT: /data/public
+volumes:
+- name: uploads
+  mount: /data
+```
+
+Dengan `PUBLIC_DISK_ROOT`, Laravel menyimpan dan menyajikan file dari folder volume tersebut. URL file tidak berubah (`/storage/...`). Volume dapat diperiksa dengan `wasmer app volume list aureliusdavian/modulku` atau di tab **Storage** pada dashboard app Wasmer.
+
+**Perhatian:**
+- Jangan mengganti `name` volume atau menghapusnya dari `app.yaml`. Wasmer akan menghapus seluruh isi volume saat deploy berikutnya.
+- Secret seperti `DB_*` dan `APP_KEY` tetap diatur di dashboard Wasmer, jangan ditulis di `app.yaml`.
+- Wasmer mem-backup volume setiap 24 jam.
+- File yang diunggah sebelum volume aktif tidak ikut pindah dan perlu diunggah ulang.
 
 ## 12. Struktur Direktori Penting
 

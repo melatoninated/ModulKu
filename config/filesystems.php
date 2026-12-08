@@ -40,7 +40,9 @@ return [
 
         'public' => [
             'driver' => 'local',
-            'root' => storage_path('app/public'),
+            'root' => filled(env('PUBLIC_DISK_ROOT')) && is_dir(dirname(env('PUBLIC_DISK_ROOT')))
+                ? env('PUBLIC_DISK_ROOT')
+                : storage_path('app/public'),
             'url' => rtrim(env('APP_URL', 'http://localhost'), '/').'/storage',
             'visibility' => 'public',
             'throw' => false,
