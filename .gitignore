@@ -30,6 +30,7 @@ Thumbs.db
 /.zed
 /.cursor
 /.codex
+/.claude/settings.local.json
 
 # Testing and helper files
 .phpunit.result.cache
